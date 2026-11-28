@@ -64,9 +64,9 @@ After backend code changes, restart the server and refresh the page.
 
 | Role | Access |
 | --- | --- |
-| Administrator | Transactions, history, verification/export, policy settings and revocation |
-| Operator | Transactions, history and verification/export |
-| Viewer | Aggregate event count and signer status |
+| Administrator | MFA login; transactions, reports, policy/key management and investigation approvals |
+| Operator | MFA login; transactions, detailed history and verification/export |
+| Viewer | Sanitized incident summaries, filters, pagination and aggregate status |
 
 ## Transaction example
 
@@ -107,4 +107,27 @@ This is a local teaching prototype. Timestamps simulate an authority on the same
 they do not establish independently trusted real time. Freshness requires separately
 retained evidence/checkpoints. A host owner with access to private keys can forge history.
 Revocation blocks new transactions while operational security auditing continues under a
-separate key; recovery starts a new journal with separately trusted keys.
+separate key. Administrators can confirm a retained prefix using one new-key recovery
+certificate; uncertain records remain untrusted. See docs/guide.txt for the custody and
+current-key-status requirements.
+
+Administrator and analyst accounts require authenticator MFA. On first login, scan the local QR code,
+confirm a code, and save the recovery codes. Later logins require both factors. Admin limit
+changes, revocation and key replacement require password and a fresh MFA code again.
+Create replacement key resumes future transactions without a saved checkpoint; old
+revoked-key records stay pending review. An administrator can record an investigation
+approval for a frozen section using password/MFA, a summary and case reference; the key
+stays revoked and verification identifies admin-reviewed trust. Back up mfa-encryption.key
+with the matching database.
+Analysts can manage their own authenticator under Account security; admin actions remain restricted.
+See docs/guide.txt for authenticator replacement and advanced retained-checkpoint recovery.
+
+Viewers can browse sanitized incident summaries with filters and pagination. Account names,
+transaction details, signed records and report exports remain restricted to authorized staff.
+
+Journal/report scope defaults to the current signer section, which verifies independently
+of pending older sections. Select Full history or a specific section when needed. Admin
+investigation approval is recorded acceptance of an exact snapshot, not proof of its
+pre-compromise authenticity. Run npm run test:browser:sections for the section workflow.
+
+The updated project report is available in [docs/final-report.docx](docs/final-report.docx).

@@ -55,10 +55,10 @@ ALLOWED. Both outcomes receive evidence. No fraud score or confidence is invente
 Verifier findings: CONTENT_ALTERED, BAD_SIGNATURE, BAD_TIMESTAMP, CHAIN_BROKEN,
 CLOCK_ANOMALY, BAD_CHECKPOINT, CHECKPOINT_MISMATCH, SIGNER_REVOKED, MALFORMED_EVENT.
 A cryptographic failure recommends preserving evidence and investigating; a denied transaction
-recommends reviewing the configured limit and input. Revocation requires a fresh journal/key trust.
+recommends reviewing the configured limit and input. Recovery requires an independently retained checkpoint and a new transaction signing key.
 
 Operational audit extension
-After transaction-signer revocation, security events enter audit_events using a distinct
+Security events, including revocation, enter audit_events after transaction-signer revocation using a distinct
 Ed25519 audit key in audit-keys.json. Entries use the same canonical event and local timestamp
 format with their own sequence and hash chain. Export auditTrail carries its signed checkpoint;
 public-keys.json exposes auditSigner for independent trust. The parent signed checkpoint binds
@@ -96,3 +96,70 @@ a native modal dialog with a summary, expandable proof, keyboard dismissal and f
 GET /api/status advertises evidenceUpload/eventPagination capabilities. The new frontend
 blocks incompatible old backend behavior with explicit restart instructions. Error audit
 summaries include route/method without retaining request bodies or query-string contents.
+
+Key policy and recovery extension
+Each new transaction event includes signerId, a hash of its signing public key. Legacy events
+map to the original key. signing_keys and key_state retain public-key epochs and active state;
+private epoch keys stay in protected signer-<id>.json files. Migration honors an existing
+revoked flag. Revoked keys are never silently reactivated and never sign new checkpoints.
+Exports after revocation use the audit authority for the top-level checkpoint.
+
+A separately pinned audit public key authenticates keyStatus: public keys, statuses, issue
+time and recovery certificates. Verification reports integrityValid separately from trusted
+and trustStatus; matching revoked-key signatures alone do not pass. Authenticated revocation
+events also override an earlier active status snapshot. Unsupported/expired status is unknown.
+Only server-held/current externally supplied trust metadata is used, never upload-supplied keys.
+
+POST /api/recover (admin + CSRF + explicit acknowledgement) checks a retained checkpoint,
+streams the matching prefix and creates one new-key certificate covering its count/head and
+old signer IDs. The immutable history stays unchanged. Only the matching prefix is confirmed;
+other old-key records remain untrusted. Multiple epochs are supported. Recovering a prefix
+requires trusted custody of the anchor, not only its mathematical signature. Current status
+is available through protected GET /api/trust. Offline status age is bounded to 15 minutes;
+this does not magically discover revocations after the supplied status was issued.
+
+Administrator authentication (28 November 2026)
+Admin password login creates a restricted five-minute session. MFA enrollment/verification
+rotates the session and CSRF token before access to journal routes. TOTP uses six digits,
+30-second periods and a one-step clock window; counters persist to reject replay.
+Secrets use AES-256-GCM with user-ID associated data and a separate protected local key.
+Eight random single-use recovery codes are stored as SHA-256 digests. Failed-code lockout
+is per account and persists in SQLite; endpoint throttles also bound password/MFA guesses.
+Limit changes, revocation and signer/authenticator replacement require password and a
+fresh second factor. Authenticator replacement retains the old secret until confirmation,
+invalidates other sessions, and issues a new recovery-code set. Password-only reset is absent.
+The normal key-replacement UI resumes future signing only; it issues no prefix recovery
+certificate and old revoked-key records remain untrusted. Advanced anchored recovery stays
+available through the MFA-protected API. MFA does not establish historical integrity.
+
+Viewer incident projection
+/api/incidents projects only normalized UTC time, a fixed category, and fixed outcome
+from allowlisted security events and denied transactions. It never returns raw event JSON.
+Filtering runs on that projection; actor/reference/free-text filters are rejected to prevent
+inference about hidden fields. Existing raw-record/export and mutation role checks remain.
+
+Analyst MFA policy
+The same enrollment, challenge, replay prevention, encryption and recovery-code flow applies
+to admin and operator roles. Only viewers have password-only sessions. A shared server-side
+role predicate determines MFA requirements; completing MFA never changes the account role.
+Authenticator management is outside the administration panel so analysts can manage their
+own second factor. Configuration and signing-key operations remain administrator-only.
+
+Compact transport
+formats.js encodes exports as version 2 without re-signing records. Standard timestamp
+objects are reconstructed before their original signatures are checked; unusual timestamps
+remain explicit. Signed checkpoint links are retained. Public-key downloads reference the
+current registry entry by a signed currentSignerId rather than duplicating its public key.
+The verifier expands version 2 and continues to accept legacy evidence and key files.
+
+Signer sections and administrative investigation
+Each signer epoch has immutable start sequence/predecessor metadata. Revocation freezes
+its end sequence and head, rather than rewriting any signed body. Scoped checkpoints and
+the audit-signed public registry bind these boundaries. The chain verifier accepts the
+authenticated start anchor for a selected section and retains global sequence numbers.
+Operational audit history is still independently checked and bound into the report checkpoint.
+Section approval requires admin password/MFA, case reference and an investigation summary.
+It verifies the frozen hashes/signatures and issues one audit-key certificate for the exact
+section snapshot. This is administrative trust acceptance, explicitly reported as admin_review.
+It neither unrevokes keys nor proves pre-compromise authenticity. Review and boundary
+records are append-only; pending sections remain untrusted in full-history reports.

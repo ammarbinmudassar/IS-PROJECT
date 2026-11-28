@@ -16,7 +16,9 @@ on first initialization. DatabaseSync is supplied by Node; no separate database 
 Roles
 Administrator: transactions, journal, export, verification, amount limit and signer revocation.
 Operator: transactions, journal, export and verification.
-Viewer: aggregate event count and signer status only. Protected record requests are denied.
+Viewer: status and sanitized incident history with type/outcome/date filters and pagination.
+Only incident time, category and outcome are exposed. Full records, exports, verification
+workflows and all transaction/admin actions remain denied by the server.
 Login has ten attempts per client IP per minute. All API requests share a separate
 120-request/IP/minute budget, applied before JSON parsing and authentication. A blocked
 window records one rate-limit notice; further requests return 429 with Retry-After without writes. Sessions expire after 30 minutes and restart.
@@ -41,21 +43,63 @@ valid against its own checkpoint; freshness requires a retained independent chec
 Verification returns issue codes and sequence numbers; exit status 0 means all checks passed.
 Any tamper failure requires investigation, preservation of originals and recovery, not deletion.
 
-Administration and recovery
-Change the amount limit with confirmation. The old/new limit and version enter the journal.
-Revocation requires typing REVOKE, permanently stops transaction-journal writes, and marks verification
-SIGNER_REVOKED. Historical signatures can still be mathematically valid. Revocation is a local
-policy finding, not an external revocation authority; offline verifiers must obtain latest evidence.
-Exports remain available after revocation. Login, denied access, failure, verification and
-export activity continue in a separate append-only operational audit trail signed by the
-audit key. History labels these sequences "Audit". No signing-key rotation UI is included.
-After revocation, preserve the old directory and trusted exports, then initialize a new DATA_DIR
-and new users to start a fresh journal with a separately trusted public-key bundle. Never erase
-revocation records or silently replace keys within an existing journal.
-Stop the server before copying the entire data directory to protected backup storage, including
-keys.json, audit-keys.json and SQLite files. Restore the complete matching directory, verify against retained public
-keys/checkpoint, then restart. Missing keys fail closed. Corrupt journal startup fails closed.
-Keep backup keys confidential and retain independent evidence of the latest checkpoint.
+Administrator/analyst MFA and key replacement
+Admin and analyst password login opens authenticator setup on first use. Scan the locally generated QR
+with Google Authenticator, Microsoft Authenticator or another TOTP app, then enter its code.
+Save the eight single-use recovery codes separately. Later admin and analyst logins require the password
+and an authenticator or recovery code. No internet is needed; keep device clocks accurate.
+Viewers retain password-only login for sanitized summaries. Admins and analysts cannot use protected API
+routes before MFA is complete. Pending setup/login expires after five minutes. Completing
+MFA rotates the session/CSRF token. A full session lasts 30 minutes and ends on restart.
+
+Limit changes, signer revocation, key replacement and authenticator replacement require the
+password again plus an unused authenticator or recovery code. Wait for a new six-digit code
+if you just used one. Five incorrect MFA checks lock the account factor for five minutes;
+per-IP throttles also apply. Successful codes cannot be reused, including after restart.
+
+Replace authenticator accepts the password and current code, or a saved recovery code.
+It signs out other sessions, then requires confirmation of a new authenticator. The old
+secret remains until confirmation. New recovery codes replace the old set. There is no
+password-only reset endpoint; losing both authenticator and recovery codes requires a
+controlled local account-recovery procedure outside the web interface.
+
+Secrets are AES-256-GCM encrypted in SQLite, bound to the user ID. The encryption key is in
+mfa-encryption.key (0600) in the protected data directory. Back it up with the matching DB.
+Recovery codes are stored as SHA-256 digests of random 64-bit values. Neither secrets nor
+recovery codes enter journal exports. This protects a DB-only leak, not a full host compromise.
+Initial enrollment trusts the account password; enroll before sharing/admin use. MFA cannot
+make a compromised signing key or old suspect evidence trustworthy.
+
+Revoke signer requires REVOKE confirmation and fresh password/MFA. Transactions stop and
+old key evidence becomes untrusted even if signatures match. Auditing continues separately.
+The Create replacement key button requires password/MFA and explicit confirmation. It creates
+a new signer for future records without changing old events or issuing a recovery certificate.
+The revoked section is frozen and remains pending review. A new signer starts a separate
+section. The Journal/report scope selector defaults to the current signer section; this can
+verify independently without accepting old records. Full history retains pending trust until
+an authorized investigation approval or independent checkpoint supports the old history.
+
+Advanced /api/recover remains available for an administrator who DOES have a checkpoint
+retained independently before compromise. It additionally requires password/MFA and explicit
+custody confirmation. It verifies that prefix and issues one new-key recovery certificate;
+only covered history can regain trust. It never re-signs all records or confirms uncertain tails.
+For host compromise, recover on a trusted host using independent evidence.
+
+Download current verification keys from the dashboard after revocation or rotation. The file
+includes old public keys, statuses and recovery certificates, authenticated by the separately
+trusted operational audit key. Pin that audit public key through an independent channel.
+The root key in an uploaded evidence file is never accepted as a trust source.
+The result separates integrityValid from trusted/trustStatus. valid is true only when both
+integrity and the supplied key policy pass. Old unsigned key-only files produce trust unknown.
+Signed status older than 15 minutes also produces unknown, with a nonzero CLI exit status.
+An authentic status snapshot obtained before revocation cannot tell an offline verifier about
+a later revocation. Refresh the file before checking and report trust as of statusAsOf; the
+15-minute age bound limits staleness but does not provide real-time revocation discovery.
+
+Stop the server before backing up the complete protected data directory, including keys.json,
+audit-keys.json, mfa-encryption.key, all signer-*.json files and SQLite files. Restore a complete matching backup;
+do not replace individual keys or database flags. Missing current keys fail closed. Public
+key metadata is refreshed at startup and through Download current verification keys.
 
 10–15 minute demonstration
 0–2: explain roles, data flow and trust boundaries. Sign in as operator.
@@ -66,7 +110,8 @@ amount in a COPY; verify again and show CONTENT_ALTERED. Remove/reorder entries 
 8–10: use viewer credentials and demonstrate protected API denial. Run npm test for malformed,
 oversized, duplicate, CSRF and persistence cases, plus synthetic signed clock anomalies.
 10–12: revoke signer (use a disposable DATA_DIR for this demo); show blocked transactions and
-SIGNER_REVOKED. Explain recovery into a new journal and limits of timestamp simulation.
+SIGNER_REVOKED. Demonstrate retained-checkpoint recovery on disposable data, then explain
+unconfirmed records and the limits of local timestamps.
 12–15: show automated results, latency evidence, threat model and limitations.
 
 Scope and ethics
@@ -115,7 +160,7 @@ Verification does not import or change transaction records. Only a sanitized ver
 summary enters the audit journal; uploaded records and filenames are not retained.
 The current server's public keys are always used; keys inside an upload are never trusted.
 Exports from another journal need that journal's separately trusted keys and the CLI.
-The current local revocation state is enforced even when an old export predates revocation.
+The current authenticated key status is enforced even when an export predates revocation.
 Limits: .json file, 2 MiB, 2,000 events per journal, ten verification requests/IP/minute.
 Malformed JSON and oversized files show actionable errors. Viewer accounts cannot verify files.
 This checks integrity, not freshness: use the CLI and a retained checkpoint for rollback checks.
@@ -142,3 +187,42 @@ browser workflow using a temporary database and synthetic users; it never uses d
 It needs an installed Chromium-based browser. Set BROWSER_EXECUTABLE to its executable
 if it is not found at /opt/brave-bin/brave, /usr/bin/chromium or /usr/bin/google-chrome.
 Screenshots and report.json are saved in test-results/browser/ (excluded from Git).
+
+Compact export formats
+New evidence downloads use repudiation-resolver/2. Signed event bodies, hashes and both
+signatures are retained. For ordinary timestamps, the duplicate stamp object is omitted:
+the verifier reconstructs {hash: event.hash, time: event.body.time, authority: LOCAL_SIMULATION}
+before checking its original timestamp signature. Nonstandard/altered stamps are preserved
+verbatim so export never silently repairs damaged evidence. The nested audit journal inherits
+the parent format. Checkpoint count/head bindings and hash-chain links are still required.
+
+New public-key files use repudiation-resolver/keys/2: timestamp and audit public keys plus
+the signed transaction-key registry. currentSignerId inside that registry references its
+current public key; there is no duplicate top-level signer key. Active keys omit revokedAt
+instead of repeating null. Legacy key files and evidence exports remain supported by the
+updated UI/API and offline verifier. Older verifier versions will need updating for format 2.
+
+Transaction Inspect shows account/amount/decision once. More details lists remaining metadata
+and verification fields, rather than repeating the complete event JSON. Full export files
+remain the source for independent verification; original stored receipts are never rewritten.
+
+Section investigation workflow
+1. Revoke signer freezes that section's end sequence and final fingerprint. Records remain unchanged.
+2. Create replacement key starts the next section. Global event numbers remain stable; the
+   new section's initial predecessor fingerprint is a boundary reference, not trust in old records.
+3. Use Journal/report scope for current section, full history, or a specific section. Verify
+   journal and Export evidence both use this selection. API scope defaults remain full history.
+4. After investigating a revoked section, an administrator supplies a short investigation
+   summary, case/evidence reference and explicit acknowledgement under Review a revoked section.
+   Password and unused MFA are required. Avoid personal details or secrets in review notes.
+5. The server checks the exact frozen section for integrity, then records an append-only
+   audit-key approval binding its start/end and final fingerprint. The signing key stays revoked.
+6. Refresh/download the evidence and current verification keys. The verifier reports
+   trustBasis=admin_review and identifies the review metadata. This is recorded administrative
+   acceptance, not independent cryptographic proof that pre-compromise records were genuine.
+An export that omits the approved final anchor cannot inherit the review merely because it
+uses the same old key. Full history needs approval for every included pending section.
+The independent verifier needs a retained checkpoint with the same scope; mismatched scopes
+are rejected instead of silently comparing unrelated event counts.
+
+Browser section regression: npm run test:browser:sections.
