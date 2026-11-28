@@ -1,3 +1,4 @@
+import {enrollMfa} from './mfa-helper.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -16,7 +17,7 @@ test('event pages are bounded, stable and filtered across both journals',async()
  const origin=`http://127.0.0.1:${server.address().port}`;
  try {
   const response=await fetch(origin+'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'analyst',password:'history-test-password'})});
-  const cookie=response.headers.get('set-cookie').split(';')[0];
+  const pending=await response.json();const enrolled=await enrollMfa((path,body,headers)=>fetch(origin+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}),{Cookie:response.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':pending.csrf});const cookie=enrolled.headers.Cookie;
   const get=async query=>{const r=await fetch(origin+'/api/events'+query,{headers:{Cookie:cookie}});return {status:r.status,body:await r.json()};};
   const first=(await get('')).body,second=(await get('?page=2')).body;
   assert.equal(first.total,35);assert.equal(first.items.length,10);assert.equal(first.totalPages,4);assert.equal(second.page,2);
@@ -24,7 +25,7 @@ test('event pages are bounded, stable and filtered across both journals',async()
   assert(first.actions.includes('FAILURE'));assert(first.actors.includes('auditor'));
   const filtered=(await get('?action=TRANSACTION&actor=alice&decision=DENIED&pageSize=50')).body;
   assert(filtered.total>0);assert(filtered.items.every(e=>e.body.action==='TRANSACTION'&&e.body.actor==='alice'&&e.body.data.decision==='DENIED'));
-  const audit=(await get('?journal=operational')).body;assert.equal(audit.total,1);assert.equal(audit.items[0].body.actor,'auditor');
+  const audit=(await get('?journal=operational')).body;assert.equal(audit.total,2);assert(audit.items.some(e=>e.body.actor==='auditor'));
   const recorded=(await get('?decision=RECORDED')).body;assert.equal(recorded.total,3);
   const failures=(await get('?q=PAYLOAD_TOO_LARGE')).body;assert.equal(failures.total,1);assert.equal(failures.items[0].body.action,'FAILURE');
   const today=new Date().toISOString().slice(0,10);assert.equal((await get(`?from=${today}&to=${today}`)).body.total,35);

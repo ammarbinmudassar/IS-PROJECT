@@ -1,3 +1,4 @@
+import {enrollMfa} from './mfa-helper.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -13,7 +14,7 @@ async function setup(run) {
   const server=createApp(store).listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
   const origin=`http://127.0.0.1:${server.address().port}`;
   const request=(path,raw,headers={})=>fetch(origin+path,{method:raw===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:raw});
-  const login=async role=>{const response=await request('/api/login',JSON.stringify({username:role,password:'upload-test-password'}));const session=await response.json();return {Cookie:response.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':session.csrf};};
+  const login=async role=>{const response=await request('/api/login',JSON.stringify({username:role,password:'upload-test-password'}));const session=await response.json();const headers={Cookie:response.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':session.csrf};return role==='viewer'?headers:(await enrollMfa((path,body,h)=>request('/api/'+path,JSON.stringify(body),h),headers)).headers;};
   try {await run({store,request,login});}finally{await new Promise(r=>server.close(r));store.db.close();rmSync(dir,{recursive:true,force:true});}
 }
 

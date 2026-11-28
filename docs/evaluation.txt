@@ -81,3 +81,68 @@ controls recovered. A simulated old backend produced restart guidance without an
 Desktop/mobile screenshots were inspected; no page overflow or JavaScript page errors.
 The browser checks use a disposable data directory and are separate from the 14 API/unit
 tests. Repeat via npm run test:browser; latest evidence is in test-results/browser/report.json.
+
+2026-11-28 key policy and checkpoint recovery
+The updated suite has 19 distinct tests, including test/key-recovery.test.js. Tests check
+integrity versus trust, revoked older/forged evidence, unsigned/expired/altered key status,
+known revocation in supplied evidence, retained-prefix confirmation, rejection of mismatches,
+unchanged original receipt bytes, one certificate per recovery, uncertain-tail warnings,
+repeated rotations, old revoked-database migration, API permissions/CSRF/confirmation,
+current trust download, CLI verification and continued writes with the new key.
+The browser script now also exercises the intact-but-untrusted verdict, latest-status download,
+admin checkpoint recovery and a recovered older report with unchanged stored receipts.
+Earlier 14-test results and benchmark timings above describe the preceding build; no new
+performance comparison or production-compromise claim is inferred from those timings.
+
+28 November 2026 - Administrator MFA and key replacement
+24 backend tests passed. Added mandatory enrollment and protected pending sessions,
+CSRF checks, local QR generation, encrypted secrets, single-use codes, persistent lockout,
+authenticator replacement/session invalidation, and fail-closed missing encryption keys.
+Key replacement needs password/MFA, preserves old records and revoked statuses, produces
+no recovery certificate, and permits new signatures without trusting old history.
+Real-browser checks cover QR enrollment, recovery-code login, sensitive-action dialogs,
+MFA-protected settings/revocation/replacement, unchanged originals, resumed transactions,
+and mobile overflow, alongside existing file-tamper/pagination/filter checks.
+
+28 November 2026 - Sanitized viewer incidents
+25 backend tests passed. The viewer endpoint returns exactly time/type/outcome, filters
+only those public fields and rejects hidden-field search. Tests verify paging/date filters,
+absence of account/transaction/signature data, and generic denial for full records, exports,
+verification workflows and mutations. Browser checks cover viewer filters, pagination,
+summary-only rows without detail controls and responsive mobile layout alongside the existing admin/operator flows.
+
+28 November 2026 - Authenticator replacement failure feedback
+Browser reproduction of INVALID_MFA_CODE now leaves the security dialog open with an
+inline error and clears only the rejected code. The full replacement flow was exercised:
+authorize with current MFA, confirm the new QR secret, issue new recovery codes, reject
+an old recovery code and sign in using a replacement recovery code. Existing MFA is
+unchanged until new-code confirmation. Sensitive dialogs prevent duplicate submissions.
+
+28 November 2026 - Analyst MFA
+26 backend tests passed. Analysts now receive restricted five-minute password sessions
+until MFA setup/verification is complete. Tests cover protected reads/submission gating,
+replay rejection, own-authenticator replacement/session invalidation, and denial of admin
+actions after MFA. Browser checks cover analyst QR enrollment, second-factor re-login,
+and account-security controls while admin controls stay hidden. Viewer access is unchanged.
+
+28 November 2026 - Compact exports and transaction details
+30 backend tests passed. Compact evidence/key exports round-trip without modifying signed
+record bodies or signatures. Tests retain legacy support, verify independent CLI use, detect
+amount edits, missing/reordered records and timestamp-signature removal, and ensure altered
+timestamp attestations are not repaired by export. Revocation policy still applies.
+The browser fixture export decreased from 41,464 to 33,838 bytes with the same signed data.
+Transaction details now show summary data once, remaining metadata once, and verification
+fields separately. Desktop/mobile browser checks cover those fields and file verification.
+
+28 November 2026 - Signer sections and investigation review
+34 backend cases cover independently verified new sections, stable global event identifiers,
+scoped tampering, checkpoint-scope mismatch, frozen approvals, persistence, forged reviews,
+rejection of changed/active/empty sections, and admin/MFA/CSRF enforcement.
+Dedicated desktop/mobile browser checks exercise current-section success while full history
+is pending, MFA-protected investigation approval, preserved originals/revocation, and the
+explicit admin-reviewed verdict for approved-section and full-history reports.
+
+28 November 2026 - Report benchmark refresh
+120 synthetic boundary cases: 80 allowed, 40 denied, zero false positives/negatives.
+Median 0.209 ms, p95 0.305 ms, 120-event verification 23.017 ms on Node v26.13.0.
+Scope excludes HTTP and authentication. Current raw latencies are in benchmark-results.json.
