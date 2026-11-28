@@ -9,13 +9,16 @@
   "scripts": {
     "start": "node src/server.js",
     "init": "node src/init.js",
-    "test": "node --test",
+    "test": "node --test test/*.test.js",
     "verify": "node src/verify.js",
     "benchmark": "node scripts/benchmark.js",
-    "test:browser": "node scripts/browser-check.mjs"
+    "test:browser": "node scripts/browser-check.mjs",
+    "test:browser:sections": "node scripts/browser-sections.mjs"
   },
   "dependencies": {
     "express": "5.1.0",
+    "otpauth": "9.6.0",
+    "qrcode": "1.5.4",
     "swagger-ui-dist": "5.34.1"
   },
   "devDependencies": {

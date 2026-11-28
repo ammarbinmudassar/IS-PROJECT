@@ -1,3 +1,4 @@
+import {enrollMfa} from './mfa-helper.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
@@ -23,14 +24,13 @@ test('Swagger serves local docs and performs authenticated writes with CSRF', as
     }
     const spec=await (await fetch(origin+'/openapi.json')).json();
     assert.equal(spec.openapi,'3.0.3');
-    assert.equal(Object.values(spec.paths).reduce((n,p)=>n+Object.keys(p).length,0),13);
+    assert.equal(Object.values(spec.paths).reduce((n,p)=>n+Object.keys(p).length,0),23);
     assert.equal(spec.paths['/api/login'].post.security.length,0);
     assert.equal(spec.paths['/api/revoke'].post.requestBody.content['application/json'].schema.properties.confirmation.enum[0],'REVOKE');
     assert.equal((await fetch(origin+'/api/status')).status,401);
     const login=await fetch(origin+'/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'analyst',password:'docs-test-password'})});
     assert.equal(login.status,200);
-    const cookie=login.headers.get('set-cookie').split(';')[0];
-    const session=await login.json();
+    const pending=await login.json();const enrolled=await enrollMfa((path,body,headers)=>fetch(origin+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}),{Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':pending.csrf});const cookie=enrolled.headers.Cookie,session={csrf:enrolled.headers['X-CSRF-Token']};
     let config;
     const window={addEventListener:(_,fn)=>fn()};
     runInNewContext(readFileSync(new URL('../public/docs/init.js',import.meta.url),'utf8'),{

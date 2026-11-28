@@ -1,3 +1,4 @@
+import {enrollMfa} from './mfa-helper.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -5,16 +6,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { keys, makeEvent, signature, transaction, verifyEvidence } from '../src/security.js';
+import { keys, makeEvent, signature, transaction, verifyEvidence, keyId } from '../src/security.js';
 import { openStore, passwordHash } from '../src/store.js';
 import { createApp } from '../src/server.js';
 
 function fixture() {
-  const signer=keys(), timestamp=keys();
+  const signer=keys(), timestamp=keys(),audit=keys();
+  const body={issuedAt:new Date().toISOString(),legacySignerId:keyId(signer.publicKey),keys:[{id:keyId(signer.publicKey),publicKey:signer.publicKey,status:'active'}],recoveries:[]};
+  const trust={signer:signer.publicKey,timestamp:timestamp.publicKey,auditSigner:audit.publicKey,keyStatus:{body,signature:signature(body,audit.privateKey)}};
   const events=[];
   const add=()=>events.push(makeEvent({sequence:events.length+1,previous:events.at(-1)?.hash||'0'.repeat(64),time:new Date().toISOString(),action:'TEST',data:{}},signer.privateKey,timestamp.privateKey));
   const bundle=()=>{const body={count:events.length,head:events.at(-1)?.hash||'0'.repeat(64)};return {events:structuredClone(events),checkpoint:{body,signature:signature(body,signer.privateKey)}};};
-  return {add,bundle,signer,trust:{signer:signer.publicKey,timestamp:timestamp.publicKey}};
+  return {add,bundle,signer,trust};
 }
 
 test('transaction schema rejects coercible non-string fields before processing',()=>{
@@ -55,22 +58,22 @@ test('HTTP schema rejection, bounded audit writes, and durable separate auditing
   const request=(path,body,headers={})=>fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)});
   try {
     const login=await request('login',{username:'admin',password:'regression-password'}), session=await login.json();
-    const headers={Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':session.csrf};
+    const enrollment=await enrollMfa(request,{Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':session.csrf});const headers=enrollment.headers;
     for(const patch of [{currency:['PKR']},{requestId:12345678},{requestId:['sample-001']}]) {
       const r=await request('transactions',{amount:1,currency:'PKR',reference:'sample',requestId:'sample-001',...patch},headers);
       assert.equal(r.status,400);assert.equal((await r.json()).error,'INVALID_TRANSACTION');
     }
     assert.equal(s.events().filter(e=>e.body.action==='TRANSACTION').length,0);
     const retained=s.bundle();
-    assert.equal((await request('revoke',{confirmation:'REVOKE'},headers)).status,200);
+    assert.equal((await request('revoke',{confirmation:'REVOKE',password:'regression-password',code:enrollment.codes.pop()},headers)).status,200);
     const mainCount=s.events().length;
     assert.equal((await request('events')).status,401);
     assert.equal(s.events().length,mainCount);
     assert.equal(s.auditEvents().at(-1).body.action,'ACCESS_DENIED');
     assert.equal((await request('transactions',{amount:1,currency:'PKR',reference:'sample',requestId:'sample-002'},headers)).status,503);
-    assert.equal((await request('login',{username:'admin',password:'regression-password'})).status,200);
+    const pending=await request('login',{username:'admin',password:'regression-password'}),pendingSession=await pending.json();assert.equal(pendingSession.mfaRequired,true);const verified=await request('mfa/verify',{code:enrollment.codes.pop()},{Cookie:pending.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':pendingSession.csrf});assert.equal(verified.status,200);
     const history=await (await request('events',undefined,headers)).json();
-    assert(history.items.some(e=>e.journal==='operational'&&e.body.action==='LOGIN'));
+    assert(history.items.some(e=>e.journal==='operational'&&e.body.action==='MFA_LOGIN'));
     const exported=await (await request('export',undefined,headers)).json();
     assert.deepEqual(verifyEvidence(exported,s.trust,retained.checkpoint).issues,[{code:'SIGNER_REVOKED'}]);
     const tampered=structuredClone(exported);tampered.auditTrail.events[0].body.actor='forged';

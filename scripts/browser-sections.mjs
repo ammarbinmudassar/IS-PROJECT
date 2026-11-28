@@ -1,0 +1,32 @@
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+import {existsSync,mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {resolve,join} from 'node:path';
+import {openStore,passwordHash} from '../src/store.js';
+import {createApp} from '../src/server.js';
+import {authenticator} from '../src/mfa.js';
+const dir=mkdtempSync(join(tmpdir(),'section-browser-')),store=openStore(dir),output=resolve('test-results/sections');mkdirSync(output,{recursive:true});
+store.db.prepare('INSERT INTO users(username,password,role) VALUES(?,?,?)').run('administrator',passwordHash('section-browser-password'),'admin');for(let i=0;i<3;i++)store.append('analyst','TRANSACTION',{amount:100+i,currency:'PKR',reference:'Old invoice '+i,decision:'ALLOWED'});
+const server=createApp(store).listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));let browser;
+try{
+ const executablePath=process.env.BROWSER_EXECUTABLE||['/opt/brave-bin/brave','/usr/bin/chromium'].find(existsSync);browser=await chromium.launch({executablePath,headless:true,args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${server.address().port}`);
+ await page.locator('#login [name=username]').fill('administrator');await page.locator('#login [name=password]').fill('section-browser-password');await page.locator('#login button').click();await page.waitForFunction(()=>document.getElementById('mfa-secret').textContent.length>10);const secret=await page.locator('#mfa-secret').textContent();await page.locator('#mfa-code').fill(authenticator(secret).generate());await page.locator('#mfa-submit').click();await page.locator('#mfa-backups').waitFor({state:'visible'});const codes=(await page.locator('#mfa-backup-codes').textContent()).split('\n');await page.locator('#mfa-continue').click();await page.waitForFunction(()=>document.querySelectorAll('#section-list tr').length===1);
+ const confirm=async()=>{await page.locator('#security-dialog').waitFor({state:'visible'});await page.locator('#security-password').fill('section-browser-password');await page.locator('#security-code').fill(codes.pop());await page.locator('#security-submit').click();};
+ const originalId=store.trust.keyStatus.body.currentSignerId;
+ page.once('dialog',d=>d.accept('REVOKE'));await page.locator('#revoke').click();await confirm();await page.waitForFunction(()=>document.getElementById('section-list').textContent.includes('Pending review'));assert(await page.locator('#section-review').isVisible());
+ await page.locator('#replace-signer').click();page.once('dialog',d=>d.accept());await confirm();await page.waitForFunction(()=>document.querySelectorAll('#section-list tr').length===2);
+ await page.locator('#transaction [name=amount]').fill('500');await page.locator('#transaction [name=reference]').fill('New section invoice');await page.locator('#transaction button').click();await page.locator('#evidence-dialog').waitFor({state:'visible'});await page.locator('#dialog-close').click();
+ const exportReport=async(scope,name)=>{await page.locator('#export-scope').selectOption(scope);const wait=page.waitForEvent('download');await page.locator('#export').click();const path=join(dir,name);await (await wait).saveAs(path);return path;};
+ const verify=async(path,verdict)=>{await page.locator('#evidence-file').setInputFiles(path);await page.locator('#verify-file').click();await page.waitForFunction(expected=>document.getElementById('file-verdict').textContent===expected,verdict);};
+ const current=await exportReport('current','current.json');const value=JSON.parse(readFileSync(current));assert.equal(value.checkpoint.body.scope,'section');assert(value.events.every(e=>e.body.signerId!==originalId));await verify(current,'Evidence verified');
+ const all=await exportReport('all','all.json');await verify(all,'Evidence intact, not trusted');
+ await page.locator('#journal-sections').scrollIntoViewIfNeeded();await page.screenshot({path:join(output,'pending-sections-desktop.png')});
+ await page.locator('#review-section').selectOption(originalId);await page.locator('#section-review [name=reason]').fill('Compared transaction receipts against independent source records.');await page.locator('#section-review [name=reference]').fill('INV-2026-001');await page.locator('#review-investigated').check();
+ await page.setViewportSize({width:390,height:844});await page.locator('#section-review').scrollIntoViewIfNeeded();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:join(output,'investigation-mobile.png')});
+ const frozen=JSON.stringify(store.events().filter(e=>e.body.signerId===originalId));await page.locator('#section-review button').click();await confirm();await page.waitForFunction(()=>document.getElementById('section-list').textContent.includes('Admin-reviewed'));assert.equal(JSON.stringify(store.events().filter(e=>e.body.signerId===originalId)),frozen);assert.equal(store.trust.keyStatus.body.keys.find(k=>k.id===originalId).status,'revoked');
+ const approved=await exportReport(originalId,'approved.json');await verify(approved,'Evidence verified (admin-reviewed)');assert.match(await page.locator('#file-summary').textContent(),/admin investigation/);await page.locator('#evidence-upload').scrollIntoViewIfNeeded();await page.screenshot({path:join(output,'reviewed-section-mobile.png')});
+ const fullApproved=await exportReport('all','approved-full.json');await verify(fullApproved,'Evidence verified (admin-reviewed)');assert.deepEqual(errors,[]);
+ const report={passed:true,checks:['new signer section verifies independently','full history reports pending old-section trust','MFA-protected case review freezes approval to the original records','revoked key remains revoked','selected old section and full history explicitly identify admin-reviewed trust','desktop/mobile layouts and no leaked browser errors']};writeFileSync(join(output,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
+}finally{if(browser)await browser.close();await new Promise(r=>server.close(r));store.db.close();rmSync(dir,{recursive:true,force:true});}

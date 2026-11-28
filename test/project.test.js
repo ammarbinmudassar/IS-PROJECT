@@ -1,3 +1,4 @@
+import {authenticator} from '../src/mfa.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -16,7 +17,13 @@ test('T1–T6 and misuse: full authenticated workflow and persistent evidence',a
  try{
   assert.equal((await req('events')).status,401);
   const admin=await req('login',{username:'admin',password:'test-password-123'});admin.csrf=admin.body.csrf;
+  const setup=(await req('mfa/setup',{},admin)).body;
+  const enabled=await req('mfa/confirm',{code:authenticator(setup.secret).generate()},admin);
+  Object.assign(admin,{cookie:enabled.cookie,csrf:enabled.body.csrf});const proof=()=>({password:'test-password-123',code:enabled.body.recoveryCodes.pop()});
   const operator=await req('login',{username:'operator',password:'test-password-123'});operator.csrf=operator.body.csrf;
+  const operatorSetup=(await req('mfa/setup',{},operator)).body;
+  const operatorEnabled=await req('mfa/confirm',{code:authenticator(operatorSetup.secret).generate()},operator);
+  Object.assign(operator,{cookie:operatorEnabled.cookie,csrf:operatorEnabled.body.csrf});
   const viewer=await req('login',{username:'viewer',password:'test-password-123'});viewer.csrf=viewer.body.csrf;
   assert.equal((await req('events',null,viewer)).status,403);
   assert.equal((await req('settings',{amountLimit:200},operator)).status,403);
@@ -29,7 +36,7 @@ test('T1–T6 and misuse: full authenticated workflow and persistent evidence',a
   assert.equal((await req('transactions',{...input,amount:-1},operator)).status,400);
   assert.equal((await req('transactions',{...input,reference:'x'.repeat(20000)},operator)).status,413);
   const malformed=await fetch(base+'transactions',{method:'POST',headers:{'Content-Type':'application/json',Cookie:operator.cookie,'X-CSRF-Token':operator.csrf},body:'{'});assert.equal(malformed.status,400);
-  await req('settings',{amountLimit:50},admin);
+  await req('settings',{amountLimit:50,...proof()},admin);
   assert.equal((await req('transactions',{...input,requestId:'sample-003'},operator)).body.body.data.ruleVersion,2);
   assert.equal((await req('verify',{},operator)).body.valid,true);
   const bundle=(await req('export',null,operator)).body;
@@ -42,7 +49,7 @@ test('T1–T6 and misuse: full authenticated workflow and persistent evidence',a
   assert.throws(()=>s.db.prepare('DELETE FROM events').run());
   const count=s.events().length;
   const second=openStore(dir);assert.equal(second.events().length,count);assert.equal(second.health().valid,true);second.db.close();
-  await req('revoke',{confirmation:'REVOKE'},admin);
+  await req('revoke',{confirmation:'REVOKE',...proof()},admin);
   assert(verifyEvidence(s.bundle(),s.trust).issues.some(i=>i.code==='SIGNER_REVOKED'));
   assert.equal((await req('transactions',{...input,requestId:'sample-004'},operator)).status,503);
  }finally{await new Promise(r=>server.close(r));s.db.close();rmSync(dir,{recursive:true,force:true});}

@@ -15,3 +15,4 @@ audit-keys.json
 *.zip
 .DS_Store
 Thumbs.db
+data-*/

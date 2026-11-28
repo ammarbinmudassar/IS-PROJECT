@@ -7,18 +7,49 @@
 <body><main>
   <header><h1>Repudiation Resolver</h1><p>Transaction journal and dispute evidence</p><a href="/docs/">API documentation</a></header>
   <p id="message" role="status"></p>
-  <form id="login"><h2>Sign in</h2><label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button></form>
+  <form id="login"><h2>Sign in</h2><label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button><details id="login-help"><summary>More details</summary><p>Use an account created by your administrator. Your role controls which actions are available.</p></details></form>
+  <section id="mfa-flow" hidden aria-labelledby="mfa-heading">
+    <h2 id="mfa-heading">Authenticator verification</h2>
+    <div id="mfa-enroll" hidden><p id="mfa-instructions">Scan this code with your authenticator app.</p><img id="mfa-qr" alt="Authenticator setup QR code" width="240" height="240"><details><summary>Enter setup key manually</summary><code id="mfa-secret"></code></details></div>
+    <form id="mfa-confirm"><label>Authenticator or recovery code<input id="mfa-code" autocomplete="one-time-code" maxlength="16" required></label><button id="mfa-submit">Verify code</button></form>
+    <div id="mfa-backups" hidden><h3>Save your recovery codes</h3><p>Each code works once if you lose access to your authenticator.</p><pre id="mfa-backup-codes"></pre><button id="mfa-download" type="button">Download recovery codes</button><button id="mfa-continue" type="button">I saved my codes. Continue</button></div>
+    <button id="mfa-cancel" type="button" class="secondary">Sign out</button>
+    <details><summary>More details</summary><p>Admin and analyst accounts require an authenticator code after their password. Setup works on localhost without an internet connection. Keep your phone and computer clocks accurate.</p><p>Wait for a new code before a sensitive action; each code can be used only once. Recovery codes are single-use alternatives. Store them separately from this computer.</p></details>
+  </section>
   <section id="dashboard" hidden>
     <p id="identity"></p><button id="logout">Sign out</button><p id="status"></p>
-    <p>Timestamp authority: local simulation. Retain exported evidence and trusted public keys separately.</p>
+    <details id="verification-notes"><summary>More details</summary><p>Timestamps use a local simulation. Keep evidence and verification keys separately. For offline checks, download fresh keys; old key status cannot reveal later revocations.</p></details>
+    <section id="incidents-panel" hidden aria-labelledby="incidents-title">
+      <h2 id="incidents-title">Incident history</h2>
+      <p>Read-only summaries</p>
+      <form id="incident-filters" aria-label="Incident filters"><div class="filter-grid">
+        <label>Type<select id="incident-type" name="type"><option value="">Any type</option></select></label>
+        <label>Outcome<select name="outcome"><option value="">Any outcome</option><option>Blocked</option><option>Failed</option><option>Attention</option><option>Updated</option></select></label>
+        <label>From date (UTC)<input name="from" type="date"></label><label>To date (UTC)<input name="to" type="date"></label>
+      </div><button type="submit">Apply filters</button><button id="incident-clear" type="button" class="secondary">Clear filters</button></form>
+      <div id="incident-list" aria-busy="false"><p id="incident-count" role="status"></p><div class="scroll" tabindex="0" role="region" aria-label="Sanitized incident history"><table><thead><tr><th scope="col">Time (UTC)</th><th scope="col">Incident</th><th scope="col">Outcome</th></tr></thead><tbody id="incidents"></tbody></table></div>
+      <nav class="pagination" aria-label="Incident pages"><label>Incidents per page<select id="incident-size"><option>10</option><option>25</option><option>50</option></select></label><div><button id="incident-previous" class="secondary" type="button" disabled>Previous</button><span id="incident-page" role="status">Page 1 of 1</span><button id="incident-next" class="secondary" type="button" disabled>Next</button></div></nav></div>
+    </section>
     <div id="protected" hidden>
-      <form id="transaction"><h2>Submit transaction</h2><label>Amount in minor units (e.g. 100 = 1.00)<input name="amount" type="number" min="1" step="1" required></label><label>Currency (three uppercase letters)<input name="currency" value="PKR" pattern="[A-Z]{3}" required></label><label>Reference<input name="reference" maxlength="100" required></label><button>Submit</button></form>
-      <section id="admin" hidden><h2>Administration</h2><form id="settings"><label>Maximum amount in minor units<input name="amountLimit" type="number" min="1" required></label><button>Update limit</button></form><button id="revoke">Revoke signer</button></section>
+      <form id="transaction"><h2>Submit transaction</h2><label>Amount (minor units)<input name="amount" type="number" min="1" step="1" required></label><label>Currency<input name="currency" value="PKR" pattern="[A-Z]{3}" required></label><label>Reference<input name="reference" maxlength="100" required></label><button>Submit</button><details id="transaction-help"><summary>More details</summary><p>100 minor units = 1.00. Use a three-letter currency code, such as PKR.</p><p>Submit checks the amount against the current limit and records the allowed or denied decision with your username and a signature.</p></details></form>
+      <section id="admin" hidden><h2>Administration</h2><form id="settings"><label>Maximum amount in minor units<input name="amountLimit" type="number" min="1" required></label><button>Update limit</button></form><button id="revoke">Revoke signer</button><details id="admin-help"><summary>More details</summary><p><strong>Update limit</strong> changes the rule for future transactions after password and MFA verification.</p><p><strong>Revoke signer</strong> stops new transactions and marks unconfirmed history from that key as untrusted. It requires your password, a fresh MFA code, and confirmation.</p></details>
+        <form id="section-review" hidden><h3>Review a revoked section</h3>
+          <label>Section<select id="review-section" name="sectionId" required></select></label>
+          <label>Investigation summary<textarea name="reason" maxlength="300" rows="2" required></textarea></label>
+          <label>Case or evidence reference<input name="reference" maxlength="100" required></label>
+          <label><input id="review-investigated" type="checkbox" required> I investigated these records and approve this exact section.</label>
+          <p>This records admin-reviewed trust. The signing key remains revoked.</p><button type="submit">Mark section trusted</button>
+        </form>
+        <div id="key-replacement" hidden><h3>Replace revoked key</h3><p>New transactions will use a new key. Old revoked-key evidence stays untrusted.</p><button id="replace-signer" type="button">Create replacement key</button><details><summary>More details</summary><p>This requires your password and a fresh authenticator or recovery code. It preserves existing records and does not confirm their authenticity.</p></details></div>
+</section>
+      <section id="account-security" aria-labelledby="security-heading">        <h2 id="security-heading">Account security</h2><p>Authenticator MFA enabled</p><button id="mfa-reset" type="button" class="secondary">Replace authenticator</button><details><summary>More details</summary><p>Use your password and a fresh authenticator code, or one saved recovery code, to register a new authenticator. Completing setup signs out your other sessions and replaces the recovery codes.</p></details></section>
       <h2>Journal and disputes</h2>
-      <div class="toolbar"><button id="verify">Verify journal</button><button id="export">Export evidence</button><a href="#evidence-upload">Verify an evidence file</a></div>
+      <section id="journal-sections"><h3>Journal sections</h3><div class="scroll" tabindex="0" role="region" aria-label="Journal sections"><table><thead><tr><th>Section</th><th>Records</th><th>Trust</th></tr></thead><tbody id="section-list"></tbody></table></div></section>
+      <label>Journal/report scope<select id="export-scope"><option value="current">Current signer section</option><option value="all">Full history</option></select></label>
+      <div class="toolbar"><button id="verify">Verify journal</button><button id="export">Export evidence</button><button id="export-trust">Download current verification keys</button><a href="#evidence-upload">Verify an evidence file</a></div><details id="journal-help"><summary>More details</summary><p><strong>Verify journal</strong> checks stored records for changes, missing links, invalid signatures, and revoked keys.</p><p><strong>Export evidence</strong> downloads the selected section or full history. A pending section stays untrusted until investigation is recorded.</p><p><strong>Download current verification keys</strong> downloads public keys and current key status for offline checks. Private keys are never included.</p><p><strong>Inspect</strong> opens an event’s actor, time, action, and result.</p></details>
       <form id="event-filters" aria-label="Event filters">
         <div class="filter-grid">
-          <label>Search events<input id="event-search" name="q" type="search" maxlength="120" placeholder="Actor, reference, request ID or error code"></label>
+          <label>Search events<input id="event-search" name="q" type="search" maxlength="120" placeholder="Search history"></label>
           <label>Action<select id="event-action" name="action"><option value="">Any action</option></select></label>
           <label>Result<select id="filter" name="decision"><option value="">Any result</option><option value="ALLOWED">Allowed</option><option value="DENIED">Denied</option><option value="RECORDED">Recorded activity</option></select></label>
           <label>Actor<select id="event-actor" name="actor"><option value="">Any actor</option></select></label>
@@ -26,7 +57,7 @@
           <label>From date (UTC)<input id="event-from" name="from" type="date"></label>
           <label>To date (UTC)<input id="event-to" name="to" type="date"></label>
         </div>
-        <button type="submit">Apply filters</button><button id="clear-filters" type="button" class="secondary">Clear filters</button>
+        <button type="submit">Apply filters</button><button id="clear-filters" type="button" class="secondary">Clear filters</button><details id="filters-help"><summary>More details</summary><p>Combine filters to narrow the history. Search matches actors, references, request IDs, and error codes. Dates use UTC.</p><p>The transaction journal holds signed activity. The operational audit also records activity while the transaction signer is revoked. Clear filters shows both journals again.</p></details>
       </form>
       <div id="event-list" aria-busy="false">
         <p id="event-count" role="status"></p>
@@ -38,11 +69,11 @@
       </div>
       <form id="evidence-upload" aria-labelledby="upload-heading">
         <h2 id="upload-heading">Verify an evidence file</h2>
-        <p>Choose an original or edited export. Verification uses this server's trusted keys and does not replace stored transactions.</p>
+
         <label for="evidence-file">Evidence JSON file<input id="evidence-file" type="file" accept=".json,application/json" aria-describedby="upload-help" required></label>
-        <p id="upload-help">JSON only, up to 2 MiB and 2,000 events per journal. This checks integrity, not whether the export is the latest version. Use the independent CLI with a retained checkpoint to check for rollback.</p>
-        <button id="verify-file" type="submit">Verify evidence file</button>
-        <div id="file-result" hidden aria-live="polite" aria-atomic="true"><h3 id="file-verdict"></h3><p id="file-summary"></p><ul id="file-issues"></ul><p id="file-next"></p><details><summary>Technical verification result</summary><pre id="file-technical"></pre></details></div>
+        <p id="upload-help">JSON · up to 2 MiB · 2,000 events per journal</p>
+        <button id="verify-file" type="submit">Verify evidence file</button><details id="upload-details"><summary>More details</summary><p>Choose an original or edited export to check its integrity and signer trust against this server’s current key status.</p><p>To check whether an export is the latest version, use the CLI with a separately retained checkpoint.</p></details>
+        <div id="file-result" hidden aria-live="polite" aria-atomic="true"><h3 id="file-verdict"></h3><p id="file-summary"></p><ul id="file-issues"></ul><details><summary>More details</summary><p id="file-explanation"></p><pre id="file-technical"></pre></details></div>
       </form>
     </div>
   </section>
@@ -50,6 +81,9 @@
 <dialog id="evidence-dialog" aria-labelledby="dialog-title" aria-describedby="recommendation">
   <div class="dialog-heading"><h2 id="dialog-title">Evidence details</h2><button id="dialog-close" type="button" autofocus>Close</button></div>
   <p id="recommendation"></p><dl id="event-summary"></dl>
-  <details><summary>Signed evidence (JSON)</summary><pre id="details"></pre></details>
+  <details><summary>More details</summary><p id="event-explanation"></p><dl id="event-extra" class="detail-list"></dl><h3>Verification data</h3><pre id="details"></pre></details>
+</dialog>
+<dialog id="security-dialog" aria-labelledby="security-title">
+ <form id="security-confirm"><h2 id="security-title">Confirm admin action</h2><p id="security-hint">Enter your password and an unused authenticator or recovery code.</p><label>Password<input id="security-password" type="password" autocomplete="current-password" maxlength="128" required></label><label>Authenticator or recovery code<input id="security-code" autocomplete="one-time-code" maxlength="16" required></label><p id="security-error" role="alert"></p><button id="security-submit" type="submit">Confirm</button><button id="security-cancel" type="button" class="secondary">Cancel</button></form>
 </dialog>
 </body></html>
